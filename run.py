@@ -11,19 +11,18 @@ from pathlib import Path
 from loguru import logger
 from src.cleaner import DataCleaner
 from src.trainer import ModelTrainer
+from src.medcity_features import build_training_table
 
-# ══════════════════════════════════════════════════════════════════════════════
-#  ✏️  CONFIGURA AQUÍ — Solo tienes que tocar esta sección
-# ══════════════════════════════════════════════════════════════════════════════
+DATASET_PATH = "data/raw/Estructura_empresarial_Medellín_según_comunas_y_actividad_económica_20260324.csv"   # ← Ruta a tu CSV
 
-DATASET_PATH = "data/raw/tu_dataset.csv"   # ← Ruta a tu CSV
+# Objetivo específico para este reto: predecir log(1 + número de empresas)
+TARGET_COL   = "target_log_empresas"
 
-TARGET_COL   = "columna_objetivo"          # ← Columna que quieres predecir
+DROP_COLS    = [
+    "num_empresas",       # variable original de conteo
+]
 
-DROP_COLS    = []                           # ← Columnas a ignorar (IDs, etc.)
-                                            #   Ejemplo: ["id", "codigo"]
-
-TASK         = "auto"                      # ← "auto", "classification" o "regression"
+TASK         = "regression"               # problema de regresión
 
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -34,7 +33,8 @@ def main():
 
     # ── 1. Cargar dataset ─────────────────────────────────────────────────────
     logger.info(f"📥 Cargando: {DATASET_PATH}")
-    df_raw = pd.read_csv(DATASET_PATH, encoding="utf-8-sig")
+    # thousands='.' maneja valores como "3.027" → 3027
+    df_raw = pd.read_csv(DATASET_PATH, encoding="utf-8-sig", thousands=".")
     logger.info(f"   Shape original: {df_raw.shape}")
 
     # ── 2. Limpiar ────────────────────────────────────────────────────────────
@@ -42,10 +42,18 @@ def main():
     cleaner = DataCleaner()
     df_clean = cleaner.clean(df_raw)
 
-    # Guardar datos limpios
+    # A partir de los datos limpios, construimos la tabla de entrenamiento
+    logger.info("\n📐 Construyendo tabla de entrenamiento (ano, ciiu, comuna)...")
+    df_train = build_training_table(df_clean)
+
+    # Guardar datos limpios y tabla de entrenamiento
     clean_path = Path("data/processed/dataset_clean.csv")
+    train_path = Path("data/processed/medcity_empresas_long.csv")
+    clean_path.parent.mkdir(parents=True, exist_ok=True)
     df_clean.to_csv(clean_path, index=False, encoding="utf-8-sig")
+    df_train.to_csv(train_path, index=False, encoding="utf-8-sig")
     logger.info(f"💾 Datos limpios guardados en: {clean_path}")
+    logger.info(f"💾 Tabla de entrenamiento guardada en: {train_path}")
 
     # Reporte de limpieza
     reporte = cleaner.report()
@@ -59,7 +67,7 @@ def main():
         task=TASK,
         drop_cols=DROP_COLS,
     )
-    trainer.fit(df_clean)
+    trainer.fit(df_train)
 
     # Tabla comparativa de modelos
     logger.info("\n📊 Comparativa de modelos:")
@@ -73,11 +81,11 @@ def main():
     logger.info(f"   Guardado en  : {model_path}")
 
     # ── 5. Ejemplo de predicción con nuevos datos ─────────────────────────────
-    logger.info("\n🔮 Ejemplo de predicción (primeras 3 filas):")
-    df_muestra = df_clean.drop(columns=[TARGET_COL], errors="ignore").head(3)
+    logger.info("\n🔮 Ejemplo de predicción (primeras 3 filas de la tabla de entrenamiento):")
+    df_muestra = df_train.drop(columns=[TARGET_COL], errors="ignore").head(3)
     preds = trainer.predict(df_muestra)
     for i, pred in enumerate(preds):
-        logger.info(f"   Fila {i+1}: {pred}")
+        logger.info(f"   Fila {i+1}: log_empresas_predicho={pred:.4f}")
 
 
 if __name__ == "__main__":
